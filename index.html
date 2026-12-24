@@ -165,6 +165,8 @@ a { color: var(--rool-primary, #2383e2); }
     <h1>ONA Pay Estimator</h1>
     <span class="pill savechips" id="saveState" title="Your profile and shifts are saved in this app's folder"><i class="dot"></i><span id="saveLabel">Loading…</span></span>
     <button class="btn" id="btnExportTop" title="Download a backup of your profile and all saved shifts as a JSON file">Export</button>
+    <button class="btn" id="btnImportTop" title="Load a backup JSON file, replacing the profile and shifts saved here">Import</button>
+    <input type="file" id="importFileTop" accept="application/json,.json" hidden>
     <button class="btn" id="btnProfile">Profile</button>
     <button class="btn ghost" id="btnHelp">Rules</button>
   </header>
@@ -1053,13 +1055,22 @@ function exportData() {
 function importData(file) {
   const rd = new FileReader();
   rd.onload = () => {
-    try {
-      const j = JSON.parse(rd.result);
-      if (j && j.profile) state.profile = { ...DEFAULTS, ...j.profile };
-      if (j && Array.isArray(j.entries)) state.entries = j.entries;
-      saveProfile(); saveEntries();
-      closeSheet(); render();
-    } catch (e) { alert('That file is not a backup from this app.'); }
+    let j;
+    try { j = JSON.parse(rd.result); } catch (e) { j = null; }
+    if (!j || typeof j !== 'object' || !j.profile || !Array.isArray(j.entries)) {
+      alert('That file is not a backup from this app.');
+      return;
+    }
+    const nNew = j.entries.length, nOld = state.entries.length;
+    if (nOld || state.profile) {
+      const q = 'Import ' + nNew + ' day ' + (nNew === 1 ? 'entry' : 'entries') + ' and the profile from this file?\n\n' +
+        'This replaces the ' + nOld + ' ' + (nOld === 1 ? 'entry' : 'entries') + ' saved here.';
+      if (!confirm(q)) return;
+    }
+    state.profile = { ...DEFAULTS, ...j.profile };
+    state.entries = j.entries;
+    saveProfile(); saveEntries();
+    closeSheet(); render();
   };
   rd.readAsText(file);
 }
@@ -1071,6 +1082,8 @@ function bind() {
   $('#prevPeriod').onclick = () => { state.date = ymd(addDays(parseYmd(state.date), -14)); state.view = parseYmd(state.date); render(); };
   $('#nextPeriod').onclick = () => { state.date = ymd(addDays(parseYmd(state.date), 14)); state.view = parseYmd(state.date); render(); };
   $('#btnExportTop').onclick = exportData;
+  $('#btnImportTop').onclick = () => { const f = $('#importFileTop'); f.value = ''; f.click(); };
+  $('#importFileTop').onchange = ev => { if (ev.target.files && ev.target.files[0]) importData(ev.target.files[0]); };
   $('#btnProfile').onclick = openProfile;
   $('#btnHelp').onclick = openHelp;
   $('#sheet').addEventListener('click', ev => { if (ev.target === $('#sheet')) closeSheet(); });
