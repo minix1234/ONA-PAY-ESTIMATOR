@@ -10,7 +10,7 @@ A single-page web app that estimates pay entitlements for shifts worked under th
 - **Full pay period.** A 14-day period bar with a live summary: hours, straight time, overtime, evening/night/weekend premiums, in charge, standby, call-back, holiday pay, scheduling premiums, and — for part-timers — in-lieu and vacation pay. Every line shows its arithmetic.
 - **Scheduling premiums are calculated, not asked for.** From your calendar history the app detects a rest gap under 16 h (12 h on extended tours), a second consecutive weekend, work past the seventh consecutive day, the consecutive-hours ceiling (33.75 / 37.5 / 45 h), and under 48 h after a night rotation — and charges 1.5x under Article 14.03.
 - **Profile, entered once.** Classification and step on the wage grid, full-time / regular part-time / casual, pension plan (10% vs 14% in lieu), tour pattern, site, credential, vacation %, and the first day of a pay period. Wage tables switch on 1 April, so both the 2025 and 2026 grids work.
-- **Saves as you go.** Profile and shifts are kept in your browser; a backup can be exported and imported as JSON from the Profile sheet.
+- **Saves as you go.** Profile and shifts are kept in your browser; the **Export** button in the header downloads a JSON backup (profile plus every saved shift), and **Import** in the Profile sheet loads one back.
 - **Nothing leaves your device.** No accounts, no network requests, no analytics.
 
 ## Run it locally
@@ -33,7 +33,7 @@ python3 -m http.server 8000
 
 GitHub Pages on a public repository is free; Pages on a private repository needs a paid GitHub plan.
 
-Because this is a static host, the app stores your records in the browser's `localStorage` (keys `ona-pe-profile`, `ona-pe-shifts`) rather than in files. That means records are per-browser and per-device — use **Profile → Export JSON** to back them up, and **Import** to load them on another device. Clearing site data will clear them.
+Because this is a static host, the app stores your records in the browser's `localStorage` (keys `ona-pe-profile`, `ona-pe-shifts`) rather than in files. That means records are per-browser and per-device — use the **Export** button at the top of the page (or **Profile → Export JSON**) to download a backup, and **Import** in the Profile sheet to load one on another device. Clearing site data will clear them.
 
 (The same `index.html` also runs inside Rool, where it can write `profile.json` and `shifts.json` in its app folder instead. Those two files are personal data and are not part of this repository.)
 

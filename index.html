@@ -61,6 +61,7 @@ button, select, input { font: inherit; color: inherit; }
 .btn.danger { color: var(--rool-destructive, #d64545); }
 .btn.ghost { border-color: transparent; background: transparent; }
 .btn.icon { padding: 4px 8px; font-size: 16px; }
+@media (max-width: 620px) { header.top { gap: 6px; } header.top .btn { font-size: 12px; padding: 5px 9px; } header.top h1 { font-size: 15px; } .savechips { font-size: 10px; padding: 2px 6px; } }
 .pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .savechips { color: var(--rool-muted-foreground, #6b7280); border: 1px solid transparent; border-radius: 999px; padding: 3px 9px; font-size: 11px; }
 .savechips .dot { width: 7px; height: 7px; border-radius: 50%; background: #9aa3ad; display: inline-block; }
@@ -163,6 +164,7 @@ a { color: var(--rool-primary, #2383e2); }
   <header class="top">
     <h1>ONA Pay Estimator</h1>
     <span class="pill savechips" id="saveState" title="Your profile and shifts are saved in this app's folder"><i class="dot"></i><span id="saveLabel">Loading…</span></span>
+    <button class="btn" id="btnExportTop" title="Download a backup of your profile and all saved shifts as a JSON file">Export</button>
     <button class="btn" id="btnProfile">Profile</button>
     <button class="btn ghost" id="btnHelp">Rules</button>
   </header>
@@ -1068,6 +1070,7 @@ function bind() {
   $('#nextMonth').onclick = () => { state.view = new Date(state.view.getFullYear(), state.view.getMonth() + 1, 1); renderCalendar(); };
   $('#prevPeriod').onclick = () => { state.date = ymd(addDays(parseYmd(state.date), -14)); state.view = parseYmd(state.date); render(); };
   $('#nextPeriod').onclick = () => { state.date = ymd(addDays(parseYmd(state.date), 14)); state.view = parseYmd(state.date); render(); };
+  $('#btnExportTop').onclick = exportData;
   $('#btnProfile').onclick = openProfile;
   $('#btnHelp').onclick = openHelp;
   $('#sheet').addEventListener('click', ev => { if (ev.target === $('#sheet')) closeSheet(); });
