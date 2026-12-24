@@ -573,7 +573,7 @@ function tourHours() {
 }
 function tourPresets() {
   const t = state.profile.tour;
-  if (t === '12' || t === '4on5') return [['Day 07:30', '07:30', 12], ['Night 19:30', '19:30', 12]];
+  if (t === '12' || t === '4on5') return [['Day 07:30', '07:30', 12], ['Evening 11:30', '11:30', 12], ['Night 19:30', '19:30', 12]];
   if (t === '10') return [['Day 07:00', '07:00', 9.375], ['Night 21:00', '21:00', 9.375]];
   return [['Day 07:30', '07:30', 7.5], ['Evening 15:30', '15:30', 7.5], ['Night 23:30', '23:30', 7.5]];
 }
@@ -581,9 +581,19 @@ function shiftCode(e) {
   if (e.kind === 'standby') return 'SB';
   if (e.type === 'extra') return 'OT';
   if (e.type === 'addition') return '+';
-  const h = Number((e.start || '07:30').split(':')[0]) + Number((e.start || '07:30').split(':')[1] || 0) / 60;
-  if (h >= 19 || h < 6) return 'N';
-  if (h >= 14) return 'E';
+  // classify by which window holds most of the tour (B-3: evening 15:00-23:00, night 23:00-07:00)
+  const p = (e.start || '07:30').split(':');
+  const a = Number(p[0]) * 60 + Number(p[1] || 0);
+  const len = Math.round((Number(e.hours) || 7.5) * 60);
+  let ev = 0, ni = 0;
+  for (let m = 0; m < len; m++) {
+    const t = (a + m) % 1440;
+    if (t >= 900 && t < 1380) ev++;
+    else if (t >= 1380 || t < 420) ni++;
+  }
+  const day = len - ev - ni;
+  if (ni > ev && ni > day) return 'N';
+  if (ev >= day && ev >= ni) return 'E';
   return 'D';
 }
 
