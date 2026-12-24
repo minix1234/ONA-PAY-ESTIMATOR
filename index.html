@@ -154,6 +154,17 @@ dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
 .actions { display: flex; gap: 8px; margin-top: 12px; }
 .actions .btn { flex: 1; }
 .hint { font-size: 11px; color: var(--rool-muted-foreground, #6b7280); }
+/* input checks */
+.issue { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; padding: 6px 8px; border-radius: 8px; margin-bottom: 5px; }
+.issue .ico { flex: 0 0 16px; width: 16px; height: 16px; border-radius: 50%; font-size: 10px; font-weight: 700; line-height: 16px; text-align: center; color: #fff; }
+.issue.block { background: rgba(220, 80, 90, 0.13); }
+.issue.block .ico { background: #c9525b; }
+.issue.warn { background: rgba(230, 150, 40, 0.15); }
+.issue.warn .ico { background: #c98a2a; }
+.issue.info { background: rgba(35, 131, 226, 0.09); }
+.issue.info .ico { background: #7d93ab; }
+#checks .issue { cursor: pointer; }
+.alert { border: 1px solid var(--rool-border, #e3e6ea); border-radius: 10px; padding: 6px 6px 2px; margin-top: 10px; }
 hr.sep { border: none; border-top: 1px solid var(--rool-border, #e3e6ea); margin: 10px 0; }
 .smallbtn { font-size: 11px; padding: 3px 8px; }
 a { color: var(--rool-primary, #2383e2); }
@@ -198,6 +209,8 @@ a { color: var(--rool-primary, #2383e2); }
 
     <section class="card summary" id="summary"></section>
   </div>
+
+  <section class="card" id="checks" style="margin-top:14px;display:none"></section>
 
   <section class="card" id="details" style="margin-top:14px"></section>
 </div>
@@ -481,6 +494,95 @@ function calcShift(s, prof, isPT) {
   };
 }
 
+/* ---------- input checks ---------- */
+function shiftInterval(e) {
+  const a = absStart(e);
+  return [a, a + (Number(e.hours) || 0) * 60];
+}
+const dayLabel = ds => parseYmd(ds).toLocaleDateString('en-CA', { weekday: 'short', day: 'numeric', month: 'short' });
+function shiftLabel(e) { return dayLabel(e.date) + ' ' + (e.start || '') + ' · ' + hrs(e.hours) + ' h'; }
+const ISSUE_ICO = { block: '✕', warn: '!', info: 'i' };
+function issueHtml(i) {
+  return '<div class="issue ' + i.level + '" data-date="' + (i.date || '') + '"><span class="ico">' + ISSUE_ICO[i.level] + '</span><span>' + esc(i.text) + '</span></div>';
+}
+
+// run on a shift about to be saved: returns the problems that stop the save until confirmed.
+function checkShift(obj, ignoreId) {
+  const out = [];
+  const H = Number(obj.hours) || 0;
+  const others = state.entries.filter(x => x.kind !== 'standby' && x.id !== (ignoreId || obj.id));
+
+  if (!(H > 0)) out.push({ level: 'block', text: 'Hours worked has to be more than zero.' });
+  else if (H > 24) out.push({ level: 'block', text: hrs(H) + ' h is more than a day — check the hours.' });
+  else if (H > 16) out.push({ level: 'warn', text: 'A ' + hrs(H) + ' h tour is unusual — check the hours.' });
+
+  const [a, b] = shiftInterval(obj);
+  for (const o of others) {
+    const [oa, ob] = shiftInterval(o);
+    if (!(a < ob && oa < b)) continue;
+    if (o.date === obj.date && o.start === obj.start && Number(o.hours) === H) {
+      out.push({ level: 'block', text: 'Duplicate: a ' + hrs(H) + ' h tour at ' + obj.start + ' is already recorded on this day.' });
+    } else {
+      out.push({ level: (obj.type === 'addition' || o.type === 'addition') ? 'warn' : 'block',
+        text: 'Overlaps your shift — ' + shiftLabel(o) + '.' });
+    }
+  }
+
+  return out;
+}
+
+// checks over everything entered, for the period card and the day sheet
+function allIssues() {
+  const out = [];
+  const shifts = state.entries.filter(e => e.kind !== 'standby').slice().sort((x, y) => absStart(x) - absStart(y));
+  for (let i = 0; i < shifts.length; i++) {
+    for (let j = i + 1; j < shifts.length; j++) {
+      const p = shifts[i], q = shifts[j];
+      const [pa, pb] = shiftInterval(p), [qa, qb] = shiftInterval(q);
+      if (!(pa < qb && qa < pb)) continue;
+      const dup = p.date === q.date && p.start === q.start && Number(p.hours) === Number(q.hours);
+      out.push({ date: p.date, level: (p.type === 'addition' || q.type === 'addition') ? 'warn' : 'block',
+        text: dup ? 'Duplicate entries on ' + dayLabel(p.date) + ' — a ' + hrs(p.hours) + ' h tour at ' + p.start + ' is recorded twice.'
+          : 'Overlapping shifts: ' + shiftLabel(p) + ' and ' + shiftLabel(q) + '.' });
+    }
+  }
+  const byDate = {};
+  for (const s of shifts) byDate[s.date] = (byDate[s.date] || 0) + (Number(s.hours) || 0);
+  for (const ds in byDate) if (byDate[ds] > 24) out.push({ date: ds, level: 'warn', text: hrs(byDate[ds]) + ' h recorded for this day — more than 24.' });
+
+  const keys = new Set();
+  for (const s of shifts) { const k = weekendKeyOf(s); if (k) keys.add(k); }
+  const noted = new Set();
+  for (const s of shifts) {
+    const k = weekendKeyOf(s);
+    if (!k || s.waived || s.manualWeekend || noted.has(k) || s.type === 'extra' || s.type === 'addition') continue;
+    const prev = ymd(addDays(parseYmd(k), -7));
+    if (keys.has(prev)) continue;
+    noted.add(k);
+    out.push({ date: s.date, level: 'info',
+      text: 'Weekend starting ' + dayLabel(k) + ' — no shift recorded for the weekend before (' + dayLabel(prev) + '). If you worked that one too, tick “Second consecutive weekend worked” on the tour: 14.03 then pays 1.5×.' });
+  }
+  return out;
+}
+
+function renderChecks() {
+  const el = $('#checks');
+  if (!el) return;
+  const per = periodOf(state.date);
+  const a = ymd(per.start), b = ymd(per.end);
+  const order = { block: 0, warn: 1, info: 2 };
+  const list = allIssues().filter(i => i.date >= a && i.date <= b)
+    .sort((x, y) => order[x.level] - order[y.level] || String(x.date).localeCompare(String(y.date)));
+  if (!list.length) { el.style.display = 'none'; el.innerHTML = ''; return; }
+  const n = l => list.filter(i => i.level === l).length;
+  const bits = [n('block') ? n('block') + ' to fix' : '', n('warn') ? n('warn') + ' to review' : '', n('info') ? n('info') + ' to confirm' : ''].filter(Boolean);
+  let html = '<h3 style="font-size:13px;margin:0 0 6px">Checks<span class="hint"> · ' + bits.join(' · ') + '</span></h3>';
+  list.forEach(i => { html += issueHtml(i); });
+  el.innerHTML = html;
+  el.style.display = '';
+  el.querySelectorAll('.issue').forEach(x => x.addEventListener('click', () => { if (x.dataset.date) openDaySheet(x.dataset.date); }));
+}
+
 /* ---------- pay periods ---------- */
 function periodOf(dateStr) {
   const a = parseYmd(state.profile.anchor || DEFAULTS.anchor);
@@ -601,6 +703,7 @@ function render() {
   renderCalendar();
   renderPeriodBar();
   renderSummary();
+  renderChecks();
   renderDetails();
   const p = state.profile;
   const st = p.status === 'ft' ? 'FT' : p.status === 'rpt' ? 'RPT' : 'Casual';
@@ -760,6 +863,8 @@ function openDaySheet(dateStr) {
   let html = '<h2>' + d.toLocaleDateString('en-CA', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + '</h2>';
   html += '<div class="shsub">' + (HOLIDAYS[dateStr] ? '★ ' + HOLIDAYS[dateStr] + ' — paid holiday' : (d.getDay() === 0 || d.getDay() === 6 ? 'Weekend — weekend premium applies' : '&nbsp;')) + '</div>';
 
+  allIssues().filter(i => i.date === dateStr).forEach(i => { html += issueHtml(i); });
+
   if (!list.length) html += '<div class="empty">No shift recorded.</div>';
 
   list.forEach(e => {
@@ -821,11 +926,14 @@ function showSheet(html) {
 function closeSheet() { const dlg = $('#sheet'); if (dlg.open) dlg.close(); }
 
 /* ---------- shift form ---------- */
-function openShiftForm(id, dateStr, prefill) {
+function openShiftForm(id, dateStr, prefill, issues) {
   const e = id ? state.entries.find(x => x.id === id) : null;
-  const start = e ? e.start : (prefill && prefill.start) || tourPresets()[0][1];
-  const hours = e ? e.hours : (prefill && prefill.hours) || tourHours();
-  const type = e ? e.type : 'scheduled';
+  const draft = prefill && prefill.type ? prefill : null;
+  const start = draft ? draft.start : e ? e.start : (prefill && prefill.start) || tourPresets()[0][1];
+  const hours = draft ? draft.hours : e ? e.hours : (prefill && prefill.hours) || tourHours();
+  const type = draft ? draft.type : e ? e.type : 'scheduled';
+  const has = k => draft ? !!draft[k] : !!(e && e[k]);
+  const serious = !!(issues && issues.some(i => i.level !== 'info'));
 
   let html = '<h2>' + (e ? 'Edit shift' : 'Add shift') + '</h2><div class="shsub">' + parseYmd(dateStr).toLocaleDateString('en-CA', { weekday: 'long', day: 'numeric', month: 'long' }) + '</div>';
 
@@ -844,14 +952,16 @@ function openShiftForm(id, dateStr, prefill) {
 
   const chk = (idc, label, on) => '<label class="chk"><input type="checkbox" id="' + idc + '"' + (on ? ' checked' : '') + '><span>' + label + '</span></label>';
 
-  html += chk('fInCharge', 'In charge this tour <span class="hint">(+$4.00/h · 19.04)</span>', e && e.inCharge);
-  html += chk('fSecond', 'Second consecutive weekend worked <span class="hint">(14.03 · 1.5×)</span>', e && e.secondWeekend);
-  html += chk('fShort', 'Short-notice change <span class="hint">(14.12 · 1.5×)</span>', e && e.shortNotice);
-  html += chk('fNight', 'Under 48 h off after a night rotation <span class="hint">(14.03)</span>', e && e.nightReset);
-  html += chk('fForce', 'Treat this tour as a 14.03 premium tour', e && e.force);
-  html += chk('fWaived', 'Exception applies — waive scheduling premium <span class="hint">(requested day off, weekend-only, exchange, mutual consent)</span>', e && e.waived);
+  html += chk('fInCharge', 'In charge this tour <span class="hint">(+$4.00/h · 19.04)</span>', has('inCharge'));
+  html += chk('fSecond', 'Second consecutive weekend worked <span class="hint">(14.03 · 1.5×)</span>', draft ? has('manualWeekend') : has('secondWeekend') || has('manualWeekend'));
+  html += chk('fShort', 'Short-notice change <span class="hint">(14.12 · 1.5×)</span>', has('shortNotice'));
+  html += chk('fNight', 'Under 48 h off after a night rotation <span class="hint">(14.03)</span>', has('nightReset'));
+  html += chk('fForce', 'Treat this tour as a 14.03 premium tour', has('force'));
+  html += chk('fWaived', 'Exception applies — waive scheduling premium <span class="hint">(requested day off, weekend-only, exchange, mutual consent)</span>', has('waived'));
 
-  html += '<div class="actions"><button class="btn primary" id="saveShift">Save</button><button class="btn" id="cancelShift">Back</button></div>';
+  if (issues && issues.length) html += '<div class="alert">' + issues.map(issueHtml).join('') + '</div>';
+
+  html += '<div class="actions"><button class="btn primary" id="saveShift">' + (serious ? 'Save anyway' : 'Save') + '</button><button class="btn" id="cancelShift">Back</button></div>';
   showSheet(html);
 
   $('#sheetBody').querySelectorAll('[data-p]').forEach(b => b.addEventListener('click', () => {
@@ -861,7 +971,7 @@ function openShiftForm(id, dateStr, prefill) {
   $('#cancelShift').onclick = () => openDaySheet(dateStr);
   $('#saveShift').onclick = () => {
     const obj = {
-      id: e ? e.id : uid(),
+      id: e ? e.id : (draft && draft.id) || uid(),
       kind: 'shift',
       date: dateStr,
       start: $('#fStart').value || '07:30',
@@ -874,6 +984,8 @@ function openShiftForm(id, dateStr, prefill) {
       waived: $('#fWaived').checked,
       manualWeekend: $('#fSecond').checked
     };
+    const found = checkShift(obj, e ? e.id : null);
+    if (found.some(i => i.level !== 'info') && !serious) { openShiftForm(e ? e.id : null, dateStr, obj, found); return; }
     if (e) state.entries = state.entries.map(x => x.id === e.id ? obj : x);
     else state.entries.push(obj);
     saveEntries();
