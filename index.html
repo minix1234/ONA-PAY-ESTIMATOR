@@ -1062,7 +1062,8 @@ function importData(file) {
       return;
     }
     const nNew = j.entries.length, nOld = state.entries.length;
-    if (nOld || state.profile) {
+    const here = nOld || !!state.savedAt;   // something already saved here?
+    if (here) {
       const q = 'Import ' + nNew + ' day ' + (nNew === 1 ? 'entry' : 'entries') + ' and the profile from this file?\n\n' +
         'This replaces the ' + nOld + ' ' + (nOld === 1 ? 'entry' : 'entries') + ' saved here.';
       if (!confirm(q)) return;
