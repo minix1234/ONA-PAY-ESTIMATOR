@@ -1,0 +1,442 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Radar Map</title>
+<link rel="stylesheet" href="assets/leaflet/leaflet.css">
+<style>
+  :root {
+    --card: var(--rool-card, #ffffff);
+    --fg: var(--rool-foreground, #17181c);
+    --muted: var(--rool-muted-foreground, #6b7280);
+    --border: var(--rool-border, rgba(0,0,0,.10));
+    --subtle: var(--rool-subtle-foreground, #9aa0a6);
+    --accent: var(--rool-primary, #2383e2);
+    --radius: var(--rool-radius, 12px);
+  }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: var(--rool-font, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif);
+    color: var(--fg); background: #e9e7e2; overflow: hidden;
+  }
+  #map { position: absolute; inset: 0; }
+
+  .card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    box-shadow: 0 4px 16px rgba(0,0,0,.14);
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+  }
+
+  #title {
+    position: absolute; top: 10px; left: 10px; z-index: 500;
+    padding: 8px 12px; max-width: min(62vw, 260px);
+  }
+  #title .name { font-weight: 650; font-size: 14px; line-height: 1.2; }
+  #title .sub { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  #demo {
+    display: none; margin-top: 6px; font-size: 10px; font-weight: 700;
+    letter-spacing: .06em; text-transform: uppercase; color: #8a5a00;
+    background: #ffe9b8; border-radius: 5px; padding: 2px 6px; width: max-content;
+  }
+
+  #panel {
+    position: absolute; left: 10px; right: 10px; bottom: 10px; z-index: 500;
+    padding: 10px 12px 11px; max-width: 560px; margin: 0 auto;
+  }
+  .stats { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: baseline; }
+  #chart { display: block; width: 100%; height: 42px; margin-top: 9px; }
+
+  .stat .v { font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
+  .stat .k { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+  .legend { display: flex; flex-wrap: wrap; gap: 3px 12px; margin-top: 9px; font-size: 11px; color: var(--muted); }
+  .legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; border: 1px solid #fff; box-shadow: 0 0 0 1px rgba(0,0,0,.18); }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+  .chips button {
+    font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 999px;
+    border: 1px solid var(--border); background: transparent; color: var(--fg); cursor: pointer;
+  }
+  .chips button[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .note { font-size: 10.5px; color: var(--subtle); margin-top: 8px; line-height: 1.35; }
+
+  .leaflet-control-attribution { font-size: 9px; }
+  .leaflet-container { font-family: inherit; }
+  .lbl {
+    background: var(--card); border: 1px solid var(--border); border-radius: 5px;
+    padding: 1px 5px; font-size: 10px; font-weight: 600; color: var(--fg);
+    box-shadow: 0 1px 4px rgba(0,0,0,.15); white-space: nowrap;
+  }
+  @media (max-height: 620px) { .note { display: none; } }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<div id="title" class="card">
+  <div class="name" id="site-name">Radar</div>
+  <div class="sub" id="site-sub"></div>
+  <div id="demo">Demo data</div>
+</div>
+
+<div id="panel" class="card">
+  <div class="stats">
+    <div class="stat"><div class="v" id="s-count">–</div><div class="k" id="s-count-k">vehicles</div></div>
+    <div class="stat"><div class="v" id="s-mean">–</div><div class="k">mean km/h</div></div>
+    <div class="stat"><div class="v" id="s-p85">–</div><div class="k">85th</div></div>
+    <div class="stat"><div class="v" id="s-over">–</div><div class="k" id="s-over-k">over limit</div></div>
+  </div>
+  <svg id="chart" preserveAspectRatio="none" aria-label="Vehicles per hour"></svg>
+  <div class="legend" id="legend"></div>
+  <div class="chips" id="chips"></div>
+  <div class="note" id="note"></div>
+</div>
+
+<script src="assets/leaflet/leaflet.js"></script>
+<script>
+(function () {
+  'use strict';
+
+  var R_EARTH = 6371000;
+  var $ = function (id) { return document.getElementById(id); };
+
+  function dest(lat, lon, bearing, dist) {
+    var b = bearing * Math.PI / 180, d = dist / R_EARTH;
+    var p1 = lat * Math.PI / 180, l1 = lon * Math.PI / 180;
+    var p2 = Math.asin(Math.sin(p1) * Math.cos(d) + Math.cos(p1) * Math.sin(d) * Math.cos(b));
+    var l2 = l1 + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p1), Math.cos(d) - Math.sin(p1) * Math.sin(p2));
+    return [p2 * 180 / Math.PI, l2 * 180 / Math.PI];
+  }
+
+  function speedColor(v) {
+    if (v < 30) return '#2b8a3e';
+    if (v < 40) return '#82c91e';
+    if (v < 50) return '#f0b100';
+    if (v < 60) return '#f76707';
+    return '#c92a2a';
+  }
+  var LEGEND = [[25, '< 30'], [35, '30–40'], [45, '40–50'], [55, '50–60'], [65, '60+']];
+
+  function quantile(vals, q) {
+    if (!vals.length) return NaN;
+    var s = vals.slice().sort(function (a, b) { return a - b; });
+    var k = (s.length - 1) * q, lo = Math.floor(k), hi = Math.min(lo + 1, s.length - 1);
+    return s[lo] + (s[hi] - s[lo]) * (k - lo);
+  }
+
+  var site, events = [], ptsLayer, map, state = { dir: 'all', window: 'all' };
+  var siteIdx = 0;
+
+  function parseCsv(text) {
+    var out = [];
+    text.split(/\r?\n/).forEach(function (line) {
+      line = line.trim();
+      if (!line || line[0] === '#') return;
+      var p = line.split(',');
+      if (p[0] === 'epoch') return;
+      var epoch = Number(p[0]);
+      if (!isFinite(epoch) || p.length < 5) return;
+      var dir = p[1];
+      if (dir !== 'approach' && dir !== 'depart') return;
+      var e = {
+        t: epoch, dir: dir, kmh: Number(p[2]), dist: Number(p[3]), snr: Number(p[4]),
+        ang: p.length >= 7 ? Number(p[5]) : NaN
+      };
+      if (!isFinite(e.kmh) || !isFinite(e.dist)) return;
+      if (!isFinite(e.ang)) e.ang = null;
+      out.push(e);
+    });
+    return out;
+  }
+
+  // Where the road crosses the circle at radius r from the radar (for rows with no angle).
+  function roadCrossings(r) {
+    var res = [];
+    var pts = site.road.points.map(function (p) { return ll2m(p[0], p[1]); });
+    for (var i = 0; i < pts.length - 1; i++) {
+      var a = pts[i], b = pts[i + 1];
+      var dx = b[0] - a[0], dy = b[1] - a[1];
+      var A = dx * dx + dy * dy;
+      var B = 2 * (a[0] * dx + a[1] * dy);
+      var C = a[0] * a[0] + a[1] * a[1] - r * r;
+      var disc = B * B - 4 * A * C;
+      if (disc < 0) continue;
+      var sq = Math.sqrt(disc);
+      [(-B - sq) / (2 * A), (-B + sq) / (2 * A)].forEach(function (t) {
+        if (t < 0 || t > 1) return;
+        var x = a[0] + t * dx, y = a[1] + t * dy;
+        var brg = (Math.atan2(x, y) * 180 / Math.PI + 360) % 360;
+        res.push({ lat: site.lat + y / 110574, lon: site.lon + x / (111320 * Math.cos(site.lat * Math.PI / 180)), brg: brg });
+      });
+    }
+    return res;
+  }
+  function ll2m(lat, lon) {
+    return [(lon - site.lon) * 111320 * Math.cos(site.lat * Math.PI / 180), (lat - site.lat) * 110574];
+  }
+  function angOff(brg, ref) { return ((brg - ref + 540) % 360) - 180; }
+
+  function place(e) {
+    var brg;
+    if (e.ang !== null) {
+      brg = site.boresight_deg + site.angle_sign * e.ang;
+    } else {
+      var c = roadCrossings(site.trip_m).filter(function (c) {
+        return Math.abs(angOff(c.brg, site.boresight_deg)) <= site.max_angle_deg;
+      });
+      if (c.length) return [c[0].lat, c[0].lon];
+      brg = site.boresight_deg;
+    }
+    return dest(site.lat, site.lon, brg, e.dist);
+  }
+
+  function wedge(r, half) {
+    var pts = [[site.lat, site.lon]];
+    for (var a = -half; a <= half + 0.001; a += 2) {
+      pts.push(dest(site.lat, site.lon, site.boresight_deg + a, r));
+    }
+    pts.push([site.lat, site.lon]);
+    return pts;
+  }
+  function arc(r, half) {
+    var pts = [];
+    for (var a = -half; a <= half + 0.001; a += 1) {
+      pts.push(dest(site.lat, site.lon, site.boresight_deg + a, r));
+    }
+    return pts;
+  }
+
+  function drawCoverage() {
+    var L_ = window.L;
+
+    L_.polyline(site.road.points, {
+      color: '#2f3b52', weight: 3, opacity: .35, dashArray: '6 5', interactive: false
+    }).addTo(map);
+
+    L_.polygon(wedge(site.range_m, site.beam_deg), {
+      color: '#1f6feb', weight: 1.2, opacity: .5, fillColor: '#1f6feb', fillOpacity: .07, interactive: false
+    }).addTo(map);
+    L_.polygon(wedge(site.range_m, site.hpbw_deg), {
+      color: 'none', fillColor: '#1f6feb', fillOpacity: .07, interactive: false
+    }).addTo(map);
+
+    L_.circle([site.lat, site.lon], { radius: site.range_m, color: '#1f6feb', weight: 1, opacity: .35, dashArray: '3 6', fill: false, interactive: false }).addTo(map);
+
+    // the count line: the trip circle inside the filter window
+    L_.polyline(arc(site.trip_m, site.max_angle_deg), {
+      color: '#d6336c', weight: 2.5, opacity: .9, interactive: false
+    }).addTo(map)
+      .bindTooltip('count line · ' + site.trip_m + ' m', { permanent: false, sticky: true, className: 'lbl' });
+
+    // boresight
+    L_.polyline([[site.lat, site.lon], dest(site.lat, site.lon, site.boresight_deg, site.range_m)], {
+      color: '#1f6feb', weight: 1, opacity: .35, dashArray: '2 5', interactive: false
+    }).addTo(map);
+
+    var icon = L_.divIcon({
+      className: '', iconSize: [26, 26], iconAnchor: [13, 13],
+      html: '<div style="position:relative;width:26px;height:26px">' +
+            '<div style="position:absolute;inset:0;border-radius:50%;background:rgba(214,51,108,.22)"></div>' +
+            '<div style="position:absolute;inset:8px;border-radius:50%;background:#d6336c;border:2px solid #fff;box-shadow:0 1px 4px rgba(0,0,0,.4)"></div>' +
+            '</div>'
+    });
+    L_.marker([site.lat, site.lon], { icon: icon, interactive: false }).addTo(map);
+  }
+
+  // First building edge a ray meets, in metres from the radar (Infinity if clear).
+  function rayHit(deg) {
+    var dx = Math.sin(deg * Math.PI / 180), dy = Math.cos(deg * Math.PI / 180);
+    var best = Infinity;
+    (site.buildings || []).forEach(function (poly) {
+      for (var i = 0; i < poly.length; i++) {
+        var a = ll2m(poly[i][0], poly[i][1]);
+        var b = ll2m(poly[(i + 1) % poly.length][0], poly[(i + 1) % poly.length][1]);
+        var ex = b[0] - a[0], ey = b[1] - a[1];
+        var den = dx * ey - dy * ex;
+        if (Math.abs(den) < 1e-9) continue;
+        var t = (a[0] * ey - a[1] * ex) / den;
+        var u = (a[0] * dy - a[1] * dx) / den;
+        if (t > 0 && u >= 0 && u <= 1 && t < best) best = t;
+      }
+    });
+    return best;
+  }
+
+  function drawBuildings() {
+    var L_ = window.L;
+    var sky = [], first = Infinity;
+    for (var a = -site.beam_deg; a <= site.beam_deg + 0.001; a += 1) {
+      var h = rayHit(site.boresight_deg + a);
+      sky.push([a, h]);
+      if (h < first) first = h;
+    }
+    (site.buildings || []).forEach(function (poly) {
+      if (poly.length < 3) return;
+      L_.polygon(poly, { color: '#6b7280', weight: 1, opacity: .55, fillColor: '#6b7280', fillOpacity: .14, interactive: false }).addTo(map);
+    });
+    if (first < site.range_m) {
+      var pts = [[site.lat, site.lon]];
+      sky.forEach(function (s) {
+        pts.push(dest(site.lat, site.lon, site.boresight_deg + s[0], Math.min(s[1], site.range_m)));
+      });
+      pts.push([site.lat, site.lon]);
+      L_.polygon(pts, { color: 'none', fillColor: '#d6336c', fillOpacity: .16, interactive: false }).addTo(map);
+    }
+    return first;
+  }
+
+  function render() {
+    var lo = Math.min.apply(null, events.map(function (e) { return e.t; }));
+    var hi = Math.max.apply(null, events.map(function (e) { return e.t; }));
+    var rows = events.filter(function (e) {
+      if (state.dir !== 'all' && e.dir !== state.dir) return false;
+      if (state.window === '6h' && e.t < hi - 6 * 3600) return false;
+      if (state.window === '24h' && e.t < hi - 24 * 3600) return false;
+      return true;
+    });
+
+    ptsLayer.clearLayers();
+    var step = Math.max(1, Math.ceil(rows.length / 4000));
+    for (var i = 0; i < rows.length; i += step) {
+      var e = rows[i];
+      var p = place(e);
+      window.L.circleMarker(p, {
+        radius: 4.5, color: 'rgba(255,255,255,.85)', weight: 0.8, fillColor: speedColor(e.kmh), fillOpacity: .62
+      }).addTo(ptsLayer)
+        .bindTooltip(
+          '<b>' + Math.round(e.kmh) + ' km/h</b> · ' + e.dir + '<br>' +
+          Math.round(e.dist) + ' m · ' + e.snr + ' snr<br>' +
+          new Date(e.t * 1000).toLocaleString([], { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
+          { className: 'lbl', sticky: true });
+    }
+
+    var v = rows.map(function (e) { return e.kmh; });
+    $('s-count').textContent = rows.length;
+    $('s-count-k').textContent = 'vehicles' + (state.dir === 'all' ? '' : ' · ' + state.dir);
+    $('s-mean').textContent = v.length ? (v.reduce(function (a, b) { return a + b; }, 0) / v.length).toFixed(0) : '–';
+    $('s-p85').textContent = v.length ? quantile(v, .85).toFixed(0) : '–';
+    $('s-over').textContent = v.length ? Math.round(100 * v.filter(function (x) { return x > site.speed_limit_kmh; }).length / v.length) + '%' : '–';
+    $('s-over-k').textContent = 'over ' + site.speed_limit_kmh;
+    renderChart(rows);
+  }
+
+  var BANDS = [[0, 30, '#2b8a3e'], [30, 40, '#82c91e'], [40, 50, '#f0b100'], [50, 60, '#f76707'], [60, 1e9, '#c92a2a']];
+  function renderChart(rows) {
+    var svg = $('chart');
+    var W = svg.clientWidth || 340, H = 42;
+    svg.setAttribute('viewBox', '0 0 ' + W + ' ' + H);
+    var series = [];
+    for (var h = 0; h < 24; h++) series.push([0, 0, 0, 0, 0]);
+    rows.forEach(function (e) {
+      var h = new Date(e.t * 1000).getHours();
+      for (var k = 0; k < BANDS.length; k++) {
+        if (e.kmh >= BANDS[k][0] && e.kmh < BANDS[k][1]) { series[h][k]++; break; }
+      }
+    });
+    var max = 1;
+    series.forEach(function (s) { var t = s.reduce(function (a, b) { return a + b; }, 0); if (t > max) max = t; });
+    var bw = W / 24, gap = Math.max(1, bw * 0.16);
+    var out = '', labels = '';
+    series.forEach(function (s, h) {
+      var x = h * bw + gap / 2, w = bw - gap, y = H;
+      for (var k = 0; k < BANDS.length; k++) {
+        if (!s[k]) continue;
+        var hh = (H * 0.92) * s[k] / max;
+        y -= hh;
+        out += '<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' + w.toFixed(1) + '" height="' + (hh + 0.3).toFixed(1) + '" fill="' + BANDS[k][2] + '" rx="0.6"></rect>';
+      }
+      if (h % 6 === 0) labels += '<line x1="' + (h * bw + gap / 2).toFixed(1) + '" y1="' + (H - 3) + '" x2="' + (h * bw + gap / 2).toFixed(1) + '" y2="' + H + '" stroke="var(--subtle)" stroke-width="1" opacity=".5"></line>';
+    });
+    svg.innerHTML = out + labels;
+  }
+
+  function buildUi() {
+    $('legend').innerHTML = LEGEND.map(function (l) {
+      return '<span><i class="dot" style="background:' + speedColor(l[0]) + '"></i>' + l[1] + ' km/h</span>';
+    }).join('') + '<span><i class="dot" style="background:#fff;box-shadow:0 0 0 2px #d6336c"></i>count line</span>';
+
+    var chips = document.getElementById('chips');
+    chips.innerHTML = '';
+    [['window', 'all', 'All'], ['window', '24h', '24 h'], ['window', '6h', '6 h']].forEach(function (c) {
+      var b = document.createElement('button');
+      b.textContent = c[2];
+      b.setAttribute('aria-pressed', String(state[c[0]] === c[1]));
+      b.onclick = function () { state[c[0]] = c[1]; buildUi(); render(); };
+      chips.appendChild(b);
+    });
+    var sep = document.createElement('span');
+    sep.style.cssText = 'width:100%;height:0';
+    chips.appendChild(sep);
+    [['dir', 'all', 'Both ways'], ['dir', 'approach', 'Approaching'], ['dir', 'depart', 'Departing']].forEach(function (c) {
+      var b = document.createElement('button');
+      b.textContent = c[2];
+      b.setAttribute('aria-pressed', String(state[c[0]] === c[1]));
+      b.onclick = function () { state[c[0]] = c[1]; buildUi(); render(); };
+      chips.appendChild(b);
+    });
+  }
+
+  function init() {
+    fetch('site.json', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (cfg) {
+      site = cfg.sites[siteIdx];
+      $('site-name').textContent = site.road.name;
+      $('site-sub').textContent = site.name + ' · radar faces ' + Math.round(site.boresight_deg) + '°';
+
+      map = window.L.map('map', { zoomControl: false, minZoom: site.tiles.min_zoom, maxZoom: site.tiles.max_zoom, attributionControl: true })
+        .setView([site.lat, site.lon], 18);
+      window.L.control.zoom({ position: 'topright' }).addTo(map);
+      window.L.tileLayer('tiles/{z}/{x}/{y}.png', {
+        minZoom: site.tiles.min_zoom, maxZoom: site.tiles.max_zoom,
+        bounds: site.tiles.bounds,
+        attribution: '&copy; OpenStreetMap contributors'
+      }).addTo(map);
+
+      ptsLayer = window.L.layerGroup().addTo(map);
+      drawCoverage();
+      var firstHit = drawBuildings();
+
+      var b = window.L.latLngBounds([site.lat, site.lon]);
+      wedge(site.range_m, site.beam_deg).forEach(function (p) { b.extend(p); });
+
+      var onAxis = rayHit(site.boresight_deg);
+      var note = 'beam ±' + site.beam_deg + '° / ±' + site.hpbw_deg + '° half-power · range ' + site.range_m +
+                 ' m · count line ' + site.trip_m + ' m';
+      if (onAxis < site.range_m) {
+        note = 'Line of sight blocked at ' + Math.round(onAxis) + ' m (building) · ' + note;
+      } else if (firstHit < site.range_m) {
+        note = 'Boresight clear to ' + site.range_m + ' m; sides of the beam shadowed from ' + Math.round(firstHit) +
+               ' m by buildings · ' + note;
+      }
+
+      fetch('data/vehicles.csv', { cache: 'no-store' }).then(function (r) {
+        if (r.ok) return r.text();
+        return fetch('data/demo.csv', { cache: 'no-store' }).then(function (r2) {
+          if (!r2.ok) return '';
+          $('demo').style.display = 'block';
+          note = 'Synthetic demo data — no uploads received yet. ' + note;
+          return r2.text();
+        });
+      }).then(function (text) {
+        events = parseCsv(text || '');
+        if (!events.length) note = 'No detections yet. ' + note;
+        $('note').textContent = note;
+        buildUi();
+        render();
+        var padBottom = document.getElementById('panel').offsetHeight + 24;
+        map.fitBounds(b, { paddingTopLeft: [20, 78], paddingBottomRight: [20, padBottom] });
+        window.__ready = true;
+      });
+    }).catch(function (err) {
+      document.getElementById('note').textContent = 'Could not load site.json: ' + err;
+      window.__error = String(err);
+    });
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>
